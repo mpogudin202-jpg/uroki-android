@@ -170,6 +170,7 @@ jobs:
           package com.uroki.app;
 
           import android.appwidget.*;
+           import android.app.*;
           import android.content.*;
           import android.widget.*;
 
