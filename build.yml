@@ -1,0 +1,528 @@
+
+name: UROKI Android APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Create Android project
+        shell: bash
+        run: |
+          mkdir -p app/src/main/java/com/uroki/app
+          mkdir -p app/src/main/res/xml
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "UROKI"
+          include ':app'
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.7.3' apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.uroki.app'
+              compileSdk 35
+
+              defaultConfig {
+                  applicationId 'com.uroki.app'
+                  minSdk 23
+                  targetSdk 35
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+              <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
+              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+
+              <application
+                  android:theme="@android:style/Theme.Material.NoActionBar"
+                  android:label="UROKI"
+                  android:allowBackup="true">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+
+                  <receiver
+                      android:name=".ScheduleWidget"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.appwidget.provider"
+                          android:resource="@xml/widget_info"/>
+                  </receiver>
+
+                  <receiver
+                      android:name=".LessonAlarm"
+                      android:exported="false"/>
+
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/res/xml/widget_info.xml <<'EOF'
+          <appwidget-provider
+              xmlns:android="http://schemas.android.com/apk/res/android"
+              android:minWidth="250dp"
+              android:minHeight="120dp"
+              android:updatePeriodMillis="1800000"
+              android:initialLayout="@layout_widget"
+              android:resizeMode="horizontal|vertical"
+              android:widgetCategory="home_screen"/>
+          EOF
+
+          mkdir -p app/src/main/res/layout
+
+          cat > app/src/main/res/layout_widget.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:orientation="vertical"
+              android:padding="16dp"
+              android:background="#17131F"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent">
+
+              <TextView
+                  android:text="UROKI"
+                  android:textColor="#B995FF"
+                  android:textSize="13sp"
+                  android:textStyle="bold"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"/>
+
+              <TextView
+                  android:id="@+id/widget_lesson"
+                  android:text="Нет ближайших уроков"
+                  android:textColor="#FFFFFF"
+                  android:textSize="20sp"
+                  android:textStyle="bold"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:layout_marginTop="10dp"/>
+
+              <TextView
+                  android:id="@+id/widget_time"
+                  android:text="Добавь расписание в приложении"
+                  android:textColor="#C5B9D9"
+                  android:textSize="13sp"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:layout_marginTop="6dp"/>
+          </LinearLayout>
+          EOF
+
+          cat > app/src/main/java/com/uroki/app/ScheduleWidget.java <<'EOF'
+          package com.uroki.app;
+
+          import android.app.*;
+          import android.appwidget.*;
+          import android.content.*;
+          import android.widget.*;
+
+          public class ScheduleWidget extends AppWidgetProvider {
+              public static void update(Context c) {
+                  AppWidgetManager manager = AppWidgetManager.getInstance(c);
+                  ComponentName name = new ComponentName(c, ScheduleWidget.class);
+                  int[] ids = manager.getAppWidgetIds(name);
+
+                  String lesson = c.getSharedPreferences("uroki",0)
+                      .getString("next","Нет ближайших уроков");
+                  String time = c.getSharedPreferences("uroki",0)
+                      .getString("nexttime","Добавь расписание в приложении");
+
+                  for(int id: ids) {
+                      RemoteViews views = new RemoteViews(c.getPackageName(),
+                          R.layout_widget);
+                      views.setTextViewText(R.id.widget_lesson,lesson);
+                      views.setTextViewText(R.id.widget_time,time);
+
+                      Intent intent = new Intent(c,MainActivity.class);
+                      PendingIntent pi = PendingIntent.getActivity(c,0,intent,
+                          PendingIntent.FLAG_UPDATE_CURRENT |
+                          PendingIntent.FLAG_IMMUTABLE);
+                      views.setOnClickPendingIntent(R.id.widget_lesson,pi);
+                      manager.updateAppWidget(id,views);
+                  }
+              }
+
+              @Override
+              public void onUpdate(Context c, AppWidgetManager m, int[] ids) {
+                  update(c);
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/uroki/app/LessonAlarm.java <<'EOF'
+          package com.uroki.app;
+
+          import android.app.*;
+          import android.content.*;
+          import android.os.*;
+
+          public class LessonAlarm extends BroadcastReceiver {
+              @Override
+              public void onReceive(Context c, Intent i) {
+                  String title = i.getStringExtra("title");
+                  String message = i.getStringExtra("message");
+
+                  if (android.os.Build.VERSION.SDK_INT >= 26) {
+                      NotificationChannel channel = new NotificationChannel(
+                          "lessons","Уроки",
+                          NotificationManager.IMPORTANCE_HIGH);
+                      c.getSystemService(NotificationManager.class)
+                          .createNotificationChannel(channel);
+                  }
+
+                  Notification.Builder b =
+                      android.os.Build.VERSION.SDK_INT >= 26
+                      ? new Notification.Builder(c,"lessons")
+                      : new Notification.Builder(c);
+
+                  b.setSmallIcon(android.R.drawable.ic_dialog_info)
+                      .setContentTitle(title)
+                      .setContentText(message)
+                      .setAutoCancel(true);
+
+                  c.getSystemService(NotificationManager.class)
+                      .notify((int)System.currentTimeMillis(),b.build());
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/uroki/app/MainActivity.java <<'EOF'
+          package com.uroki.app;
+
+          import android.app.*;
+          import android.os.*;
+          import android.content.*;
+          import android.graphics.Color;
+          import android.view.*;
+          import android.widget.*;
+          import java.util.*;
+          import java.text.*;
+
+          public class MainActivity extends Activity {
+              LinearLayout root, list;
+              android.content.SharedPreferences prefs;
+              String[] days = {"Понедельник","Вторник","Среда",
+                  "Четверг","Пятница","Суббота","Воскресенье"};
+
+              int purple = Color.rgb(174,130,255);
+              int white = Color.WHITE;
+
+              @Override
+              public void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  getWindow().setStatusBarColor(Color.rgb(15,12,20));
+                  getWindow().setNavigationBarColor(Color.rgb(15,12,20));
+
+                  prefs = getSharedPreferences("uroki",0);
+                  buildUI();
+                  updateWidget();
+
+                  if(Build.VERSION.SDK_INT >= 33) {
+                      requestPermissions(new String[]{
+                          "android.permission.POST_NOTIFICATIONS"},101);
+                  }
+              }
+
+              TextView text(String value,int size,int color) {
+                  TextView t = new TextView(this);
+                  t.setText(value);
+                  t.setTextSize(size);
+                  t.setTextColor(color);
+                  t.setPadding(8,12,8,12);
+                  return t;
+              }
+
+              void buildUI() {
+                  ScrollView scroll = new ScrollView(this);
+                  root = new LinearLayout(this);
+                  root.setOrientation(1);
+                  root.setPadding(18,20,18,20);
+                  root.setBackgroundColor(Color.rgb(15,12,20));
+                  scroll.addView(root);
+                  setContentView(scroll);
+
+                  root.addView(text("UROKI",30,purple));
+                  root.addView(text("Твоё расписание",20,white));
+
+                  Button add = new Button(this);
+                  add.setText("+ Добавить урок");
+                  root.addView(add);
+                  add.setOnClickListener(v -> addLesson());
+
+                  list = new LinearLayout(this);
+                  list.setOrientation(1);
+                  root.addView(list);
+
+                  render();
+              }
+
+              void addLesson() {
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(1);
+                  EditText subject = new EditText(this);
+                  subject.setHint("Название урока");
+
+                  Spinner day = new Spinner(this);
+                  day.setAdapter(new ArrayAdapter<String>(this,
+                      android.R.layout.simple_spinner_dropdown_item,days));
+
+                  EditText start = new EditText(this);
+                  start.setHint("Начало, например 09:00");
+                  start.setInputType(2);
+
+                  EditText end = new EditText(this);
+                  end.setHint("Конец, например 09:45");
+                  end.setInputType(2);
+
+                  box.addView(subject);
+                  box.addView(day);
+                  box.addView(start);
+                  box.addView(end);
+
+                  new AlertDialog.Builder(this)
+                      .setTitle("Новый урок")
+                      .setView(box)
+                      .setNegativeButton("Отмена",null)
+                      .setPositiveButton("Сохранить",(d,w) -> {
+                          String s = subject.getText().toString().trim();
+                          String a = start.getText().toString().trim();
+                          String z = end.getText().toString().trim();
+
+                          if(s.isEmpty() || !valid(a) || !valid(z)) {
+                              Toast.makeText(this,
+                                  "Проверь название и время",
+                                  Toast.LENGTH_SHORT).show();
+                              return;
+                          }
+
+                          String old = prefs.getString("lessons","");
+                          String row = day.getSelectedItemPosition()+"|"+
+                              s.replace("|"," ")+"|"+a+"|"+z;
+
+                          prefs.edit().putString("lessons",
+                              old.isEmpty()?row:old+"\n"+row).apply();
+
+                          render();
+                          updateWidget();
+                          scheduleAlarms();
+                      }).show();
+              }
+
+              boolean valid(String t) {
+                  try {
+                      SimpleDateFormat f = new SimpleDateFormat("HH:mm");
+                      f.setLenient(false);
+                      f.parse(t);
+                      return t.matches("\\d{2}:\\d{2}");
+                  } catch(Exception e) { return false; }
+              }
+
+              ArrayList<String[]> lessons() {
+                  ArrayList<String[]> out = new ArrayList<>();
+                  String data = prefs.getString("lessons","");
+                  for(String line:data.split("\n")) {
+                      String[] p = line.split("\\|", -1);
+                      if(p.length==4) out.add(p);
+                  }
+                  return out;
+              }
+
+              void render() {
+                  if(list==null) return;
+                  list.removeAllViews();
+
+                  for(int d=0;d<7;d++) {
+                      list.addView(text(days[d],19,purple));
+                      boolean found=false;
+
+                      for(String[] p:lessons()) {
+                          if(Integer.parseInt(p[0])==d) {
+                              found=true;
+                              TextView row=text(p[2]+"  "+p[1]+"  ("+
+                                  p[3]+")",16,white);
+                              row.setBackgroundColor(Color.rgb(34,28,44));
+                              list.addView(row);
+
+                              row.setOnLongClickListener(v -> {
+                                  new AlertDialog.Builder(this)
+                                      .setMessage("Удалить урок "+p[1]+"?")
+                                      .setNegativeButton("Нет",null)
+                                      .setPositiveButton("Удалить",(a,b) -> {
+                                          ArrayList<String[]> all=lessons();
+                                          all.remove(p);
+                                          StringBuilder sb=new StringBuilder();
+                                          for(String[] x:all) {
+                                              if(sb.length()>0) sb.append("\n");
+                                              sb.append(String.join("|",x));
+                                          }
+                                          prefs.edit().putString("lessons",
+                                              sb.toString()).apply();
+                                          render();
+                                          updateWidget();
+                                          scheduleAlarms();
+                                      }).show();
+                                  return true;
+                              });
+                          }
+                      }
+                      if(!found) list.addView(text("Нет уроков",13,
+                          Color.GRAY));
+                  }
+              }
+
+              void updateWidget() {
+                  String next="Нет ближайших уроков";
+                  String time="Добавь расписание в приложении";
+
+                  Calendar now=Calendar.getInstance();
+                  int today=(now.get(Calendar.DAY_OF_WEEK)+5)%7;
+                  int minute=now.get(Calendar.HOUR_OF_DAY)*60+
+                      now.get(Calendar.MINUTE);
+                  int best=99999;
+
+                  for(String[] p:lessons()) {
+                      try {
+                          int day=Integer.parseInt(p[0]);
+                          String[] hm=p[2].split(":");
+                          int start=Integer.parseInt(hm[0])*60+
+                              Integer.parseInt(hm[1]);
+                          int diff=(day-today+7)%7*1440+start-minute;
+                          if(diff<0) diff+=7*1440;
+                          if(diff<best) {
+                              best=diff;
+                              next=p[1];
+                              time=diff==0?"Урок уже начинается":
+                                  "Начало: "+p[2]+" · Через "+diff+" мин.";
+                          }
+                      } catch(Exception ignored) {}
+                  }
+
+                  prefs.edit().putString("next",next)
+                      .putString("nexttime",time).apply();
+                  ScheduleWidget.update(this);
+              }
+
+              void scheduleAlarms() {
+                  AlarmManager am=(AlarmManager)getSystemService(ALARM_SERVICE);
+                  am.cancel(PendingIntent.getBroadcast(this,999,
+                      new Intent(this,LessonAlarm.class),
+                      PendingIntent.FLAG_UPDATE_CURRENT|
+                      PendingIntent.FLAG_IMMUTABLE));
+
+                  int id=0;
+                  Calendar now=Calendar.getInstance();
+
+                  for(int dayOffset=0;dayOffset<7;dayOffset++) {
+                      for(String[] p:lessons()) {
+                          try {
+                              int target=Integer.parseInt(p[0]);
+                              int current=(now.get(Calendar.DAY_OF_WEEK)+5)%7;
+                              if((current+dayOffset)%7!=target) continue;
+
+                              for(int type=0;type<2;type++) {
+                                  String[] hm=p[type==0?2:3].split(":");
+                                  Calendar c=(Calendar)now.clone();
+                                  c.add(Calendar.DAY_OF_YEAR,dayOffset);
+                                  c.set(Calendar.HOUR_OF_DAY,
+                                      Integer.parseInt(hm[0]));
+                                  c.set(Calendar.MINUTE,
+                                      Integer.parseInt(hm[1]));
+                                  c.set(Calendar.SECOND,0);
+                                  c.set(Calendar.MILLISECOND,0);
+
+                                  if(c.getTimeInMillis()<=now.getTimeInMillis())
+                                      continue;
+
+                                  Intent intent=new Intent(this,LessonAlarm.class);
+                                  intent.putExtra("title",type==0?
+                                      "Скоро урок":"Урок закончился");
+                                  intent.putExtra("message",p[1]+
+                                      (type==0?" начинается!":" завершён."));
+                                  PendingIntent pi=PendingIntent.getBroadcast(
+                                      this,id++,intent,
+                                      PendingIntent.FLAG_UPDATE_CURRENT|
+                                      PendingIntent.FLAG_IMMUTABLE);
+                                  am.setAndAllowWhileIdle(
+                                      AlarmManager.RTC_WAKEUP,
+                                      c.getTimeInMillis(),pi);
+                              }
+                          } catch(Exception ignored) {}
+                      }
+                  }
+              }
+          }
+          EOF
+
+      - name: Build APK
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Compile
+        run: gradle assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: UROKI-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
